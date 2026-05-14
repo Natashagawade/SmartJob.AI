@@ -37,7 +37,13 @@ async function pruneHistory(userId, limit = 80) {
 // Decide which model/key to use and stream the response
 async function dispatchStream(messages, ctx, res) {
   const { aiKeys } = ctx;
-  const model = aiKeys?.activeModel || 'platform';
+  let model = aiKeys?.activeModel || 'platform';
+
+  // If user has 'platform' selected but they actually saved a key, auto-use it
+  if (model === 'platform') {
+    if (aiKeys?.geminiKey) model = 'gemini';
+    else if (aiKeys?.openaiKey) model = 'openai';
+  }
 
   // Build system prompt (from openaiService)
   const { buildSystemMessage: bsm } = require('../services/openaiService');
@@ -45,6 +51,7 @@ async function dispatchStream(messages, ctx, res) {
 
   // 1️⃣ User's Gemini key
   if (model === 'gemini' && aiKeys?.geminiKey) {
+    const gemini = require('../services/geminiService');
     return gemini.chatStream(messages, systemPrompt, aiKeys.geminiKey, res);
   }
 
@@ -64,10 +71,10 @@ async function streamWithClient(oai, messages, systemPrompt, res) {
   const { smartFallback } = require('../services/openaiService');
   try {
     const stream = await oai.chat.completions.create({
-      model: 'gpt-4o-mini',
+      model: 'gpt-4o',
       messages: [{ role: 'system', content: systemPrompt }, ...messages],
-      max_tokens: 2000,
-      temperature: 0.7,
+      max_tokens: 3000,
+      temperature: 0.3,
       stream: true,
     });
     let fullText = '';
@@ -157,7 +164,38 @@ r.post('/message', auth, async (req, res) => {
       ...rawHistory.map(h => ({ role: h.role, content: h.content })),
       { role: 'user', content: message },
     ];
-    const response = await openaiChat(msgs, ctx);
+    
+    const { aiKeys } = ctx;
+    let response;
+    let usedModel = aiKeys?.activeModel || 'platform';
+    if (usedModel === 'platform') {
+      if (aiKeys?.geminiKey) usedModel = 'gemini';
+      else if (aiKeys?.openaiKey) usedModel = 'openai';
+    }
+
+    if (usedModel === 'gemini' && aiKeys?.geminiKey) {
+      const { chat: geminiChatNonStream } = require('../services/geminiService');
+      const systemPrompt = buildSystemMessage(ctx);
+      response = await geminiChatNonStream(msgs, systemPrompt, aiKeys.geminiKey);
+    } else if (usedModel === 'openai' && aiKeys?.openaiKey) {
+      const OpenAI = require('openai');
+      const oai = new OpenAI({ apiKey: aiKeys.openaiKey });
+      const systemPrompt = buildSystemMessage(ctx);
+      try {
+        const resObj = await oai.chat.completions.create({
+          model: 'gpt-4o',
+          messages: [{ role: 'system', content: systemPrompt }, ...msgs],
+          max_tokens: 3000,
+          temperature: 0.3,
+        });
+        response = { message: resObj.choices[0]?.message?.content || '', model: 'gpt-4o' };
+      } catch (e) {
+        response = await openaiChat(msgs, ctx);
+      }
+    } else {
+      response = await openaiChat(msgs, ctx);
+    }
+
     await AssistantHistory.create([
       { userId: req.user._id, role: 'user', content: message },
       { userId: req.user._id, role: 'assistant', content: response.message || '' },

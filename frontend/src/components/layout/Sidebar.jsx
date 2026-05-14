@@ -2,18 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard, Search, KanbanSquare, Bot,
-  Settings, FileText, Bookmark
+  Settings, FileText, Bookmark, BarChart3, ScanText
 } from 'lucide-react';
 import { getSaved } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 
 const BASE_NAV = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/search',    icon: Search,          label: 'Job Search' },
-  { to: '/saved',     icon: Bookmark,        label: 'Saved Jobs', badge: 'savedCount' },
-  { to: '/resume',    icon: FileText,        label: 'Resume' },
-  { to: '/tracker',   icon: KanbanSquare,    label: 'Tracker' },
-  { to: '/assistant', icon: Bot,             label: 'AI Assistant' },
+  { to: '/dashboard',       icon: LayoutDashboard, label: 'Dashboard' },
+  { to: '/search',          icon: Search,          label: 'Job Search' },
+  { to: '/saved',           icon: Bookmark,        label: 'Saved Jobs', badge: 'savedCount' },
+  { to: '/resume',          icon: FileText,        label: 'Resume' },
+  { to: '/tracker',         icon: KanbanSquare,    label: 'Tracker' },
+  { to: '/assistant',       icon: Bot,             label: 'AI Assistant' },
+  { to: '/progress-tracker',icon: BarChart3,       label: 'Progress Tracker' },
+  { to: '/ats-checker',     icon: ScanText,        label: 'ATS Checker' },
 ];
 
 export default function Sidebar() {

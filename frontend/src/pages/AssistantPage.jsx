@@ -17,7 +17,7 @@ const PROMPTS = [
   { icon: Lightbulb,  text: 'How can I improve my resume for ATS?' },
   { icon: DollarSign, text: 'What is the market salary for my profile in Bangalore?' },
   { icon: TrendingUp, text: 'How should I prepare for a system design interview?' },
-  { icon: Map,        text: 'How do I negotiate a job offer effectively?' },
+  { icon: Map,        text: 'Write a cold outreach message to a hiring manager' },
 ];
 
 // ─── Markdown → JSX renderer ──────────────────────────────────────
@@ -239,9 +239,10 @@ export default function AssistantPage() {
   const [history, setHistory] = useState([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
-  const [thinking, setThinking] = useState(false);   // waiting for first token
+  const [thinking, setThinking] = useState(false);
   const [streamText, setStreamText] = useState('');
   const [histLoading, setHistLoading] = useState(true);
+  const [activeModel, setActiveModel] = useState(null); // track which AI model responded
   const bottomRef = useRef(null);
   const textareaRef = useRef(null);
   const readerRef = useRef(null);
@@ -317,7 +318,9 @@ export default function AssistantPage() {
           if (!line.startsWith('data: ')) continue;
           try {
             const evt = JSON.parse(line.slice(6));
-            if (evt.type === 'token') {
+            if (evt.type === 'model') {
+              setActiveModel(evt.model);
+            } else if (evt.type === 'token') {
               setThinking(false);
               accumulated += evt.token;
               setStreamText(accumulated);
@@ -418,14 +421,17 @@ export default function AssistantPage() {
             <Zap className="w-5 h-5 text-[#a78bfa]" />
           </div>
           <div>
-            <h1 className="font-bold text-white text-sm tracking-tight">SmartJob AI</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="font-bold text-white text-sm tracking-tight">SmartJob AI</h1>
+              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: 'rgba(167,139,250,.15)', color: '#a78bfa', border: '1px solid rgba(167,139,250,.2)' }}>v2</span>
+            </div>
             <div className="flex items-center gap-1.5">
               <div className="w-1.5 h-1.5 rounded-full" style={{
                 background: streaming ? '#fbbf24' : '#4ade80',
                 animation: 'pulse 2s ease-in-out infinite',
               }} />
               <span className="text-[11px] text-[#555]">
-                {streaming ? 'Responding…' : 'GPT-powered · Ask me anything'}
+                {streaming ? 'Responding…' : activeModel ? `${activeModel} · Ready` : 'Gemini + GPT · Ask me anything'}
               </span>
             </div>
           </div>
@@ -459,10 +465,14 @@ export default function AssistantPage() {
                   style={{ background: 'linear-gradient(135deg,#4c1d95,#1e1b4b)', border: '1px solid rgba(167,139,250,.3)', boxShadow: '0 0 60px rgba(167,139,250,.15)' }}>
                   <Zap className="w-9 h-9 text-[#a78bfa]" />
                 </div>
-                <h2 className="text-2xl font-extrabold text-white tracking-tight">SmartJob AI</h2>
+                <h2 className="text-2xl font-extrabold text-white tracking-tight">SmartJob AI <span style={{color:'#a78bfa'}}>v2</span></h2>
                 <p className="text-sm text-[#555] max-w-sm mx-auto leading-relaxed">
-                  Your AI career assistant. Ask about jobs, résumés, salaries, interviews, skills — or anything else.
+                  Powered by Gemini &amp; GPT. Ask about jobs, résumés, salaries, interviews, or anything else.
                 </p>
+                <div className="flex items-center justify-center gap-2">
+                  <span className="text-[10px] px-2 py-1 rounded-full" style={{background:'rgba(74,222,128,.08)',color:'#4ade80',border:'1px solid rgba(74,222,128,.2)'}}>● Gemini 2.0 Flash</span>
+                  <span className="text-[10px] px-2 py-1 rounded-full" style={{background:'rgba(167,139,250,.08)',color:'#a78bfa',border:'1px solid rgba(167,139,250,.2)'}}>GPT-4o mini fallback</span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-2xl">

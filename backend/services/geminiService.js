@@ -7,8 +7,8 @@
 const axios = require('axios');
 
 const GEMINI_BASE  = 'https://generativelanguage.googleapis.com/v1beta/models';
-const GEMINI_MODEL = 'gemini-1.5-flash'; // fast + free tier friendly
-const FALLBACK_MODEL = 'gemini-1.0-pro';
+const GEMINI_MODEL = 'gemini-flash-latest'; // fast + free tier friendly
+const FALLBACK_MODEL = 'gemini-pro-latest';
 
 /**
  * Test if a Gemini API key is valid

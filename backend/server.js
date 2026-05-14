@@ -26,8 +26,11 @@ app.use('/api/alerts',    require('./routes/alerts'));
 app.use('/api/history',   require('./routes/history'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/assistant', require('./routes/assistant'));
+app.use('/api/assistant', require('./ai-assistant/routes/assistantRoutes')); // /chat endpoint
 app.use('/api/settings',  require('./routes/settings'));
 app.use('/api/ai-keys',   require('./routes/aiKeys'));
+app.use('/api/progress',  require('./progress-tracker/routes/progressRoutes'));
+app.use('/api/ats',       require('./ai-ats-checker/routes/atsRoutes'));
 
 app.get('/health', (_, res) => res.json({ status: 'OK', ts: new Date().toISOString() }));
 app.use((err, req, res, next) => res.status(err.status || 500).json({ error: err.message || 'Internal Server Error' }));

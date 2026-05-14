@@ -13,6 +13,8 @@ import AssistantPage from './pages/AssistantPage';
 import SettingsPage from './pages/SettingsPage';
 import ResumePage from './pages/ResumePage';
 import SavedJobsPage from './pages/SavedJobsPage';
+import ProgressTrackerPage from './pages/ProgressTrackerPage';
+import ATSCheckerPage from './pages/ATSCheckerPage';
 import { Zap } from 'lucide-react';
 
 function ProtectedRoute({ children }) {
@@ -61,7 +63,9 @@ function AppRoutes() {
       <Route path="/assistant" element={<ProtectedRoute><AssistantPage /></ProtectedRoute>} />
       <Route path="/resume"    element={<ProtectedRoute><ResumePage /></ProtectedRoute>} />
       <Route path="/saved"     element={<ProtectedRoute><SavedJobsPage /></ProtectedRoute>} />
-      <Route path="/settings"  element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+      <Route path="/settings"        element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+      <Route path="/progress-tracker" element={<ProtectedRoute><ProgressTrackerPage /></ProtectedRoute>} />
+      <Route path="/ats-checker"      element={<ProtectedRoute><ATSCheckerPage /></ProtectedRoute>} />
       <Route path="/" element={<Navigate to={user ? '/dashboard' : '/login'} replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

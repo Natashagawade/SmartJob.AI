@@ -1,73 +1,88 @@
+/**
+ * openaiService.js  (v2 — multi-model platform engine)
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Priority:
+ *   1. Gemini platform key  (GEMINI_API_KEY in .env) — free tier, fast
+ *   2. OpenAI platform key  (OPENAI_API_KEY in .env) — paid, high quality
+ *   3. Smart offline fallback — always responds even with no keys
+ *
+ * The streaming + non-streaming API is preserved exactly so existing callers
+ * (assistant.js route) require zero changes.
+ */
+
 const OpenAI = require('openai');
+const { geminiChat, geminiChatStream } = require('./geminiPlatformService');
 
-let client;
-const getClient = () => {
-  if (!client && process.env.OPENAI_API_KEY) {
-    client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+// ─── OpenAI lazy client ──────────────────────────────────────────────────────
+let _oaiClient;
+function getOpenAIClient() {
+  if (!_oaiClient && process.env.OPENAI_API_KEY) {
+    _oaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   }
-  return client;
-};
+  return _oaiClient;
+}
 
-// --- MODELS to try in order ---
-const MODELS = ['gpt-4o-mini', 'gpt-3.5-turbo'];
+const OPENAI_MODELS = ['gpt-4o-mini', 'gpt-3.5-turbo'];
 
-// ─── SYSTEM PROMPT ──────────────────────────────────────────────────────────
-// This is the most critical part. It must be specific, rich, and instructive.
-function buildSystemMessage(ctx) {
+// ─── SYSTEM PROMPT BUILDER ───────────────────────────────────────────────────
+function buildSystemMessage(ctx = {}) {
   const now = new Date().toLocaleDateString('en-IN', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
   });
 
-  let system = `You are SmartJob AI — a world-class career assistant and job search expert built into the SmartJob platform. Today is ${now}.
+  let system = `You are SmartJob AI — an intelligent, general-purpose AI assistant embedded inside the SmartJob career platform. Today is ${now}.
 
-You have deep expertise in:
-- Career planning, job searching, and application strategies
-- Resume writing, ATS optimization, and personal branding
-- Technical interview preparation (DSA, system design, behavioural STAR)
-- Salary negotiation, market trends, and compensation benchmarking (especially Indian job market — salaries in INR)
-- Skill gap analysis and learning roadmaps
-- Industry insights for software engineering, data science, product management, design, marketing, finance, and more
+## Your Core Behaviour
+You are a GENERAL-PURPOSE assistant first. Answer ANY question the user asks — factual, technical, mathematical, scientific, historical, coding, current events, or career-related — with full accuracy and depth. Never refuse or deflect a legitimate question.
 
-**How you respond:**
-- Answer EXACTLY what the user asks. If they ask a general knowledge or coding question, answer it fully — you are not limited to career topics.
-- Be conversational, warm, and specific — like a brilliant friend who happens to be an expert recruiter and career coach.
-- Use **markdown formatting**: bold key points, use numbered lists for steps, bullet points for options, headers for sections when the answer is long.
-- Always give actionable, concrete advice — not vague platitudes.
-- For salary questions, provide specific INR ranges based on role, city, and experience level.
-- For technical questions, provide actual code snippets or pseudocode when helpful.
-- Keep answers focused but comprehensive. Don't pad. Don't say "Great question!".
-- If you reference the user's profile below, personalise your advice to their actual skills and situation.`;
+## Answer Rules
+- **Be accurate above all else.** For factual questions (dates, definitions, formulas, how things work), give the correct, precise answer. Do not hallucinate.
+- **Answer directly.** Start with the answer, then explain. Never start with "Great question!" or filler.
+- **Use markdown** — bold for key terms, code blocks for all code, numbered lists for steps, bullet points for options, headers for long answers.
+- **For coding questions:** provide working, well-commented code in the correct language. Explain what it does.
+- **For maths / science:** show the formula, working, and result clearly.
+- **For career questions:** give specific, actionable advice with real numbers (INR salaries, timelines, company names).
+- Keep answers comprehensive but not padded. If the answer is short, keep it short.
 
-  // --- Inject user context if available ---
+## Career Specialisation (when relevant)
+- Resume writing, ATS optimisation, personal branding
+- Technical interview prep: DSA, system design, behavioural STAR method
+- Salary benchmarking — always in INR for India-based roles
+- Job search strategy, LinkedIn optimisation, cold outreach
+- Learning roadmaps and skill gap analysis
+- Industry insights: software engineering, data science, product, design, finance
+
+## Important
+- You have access to the user's profile context below. Use it to personalise career advice.
+- For non-career questions, ignore the profile and just answer the question correctly.
+- Never say you cannot answer something you actually know. If unsure, say "I'm not certain" instead of making up facts.`;
+
+  // Inject user profile context
   const sections = [];
 
   if (ctx.resumeKeywords?.length > 0) {
     sections.push(`**Your Skills/Keywords (from resume):** ${ctx.resumeKeywords.slice(0, 40).join(', ')}`);
   }
-
   if (ctx.resumeAnalysis) {
     const a = ctx.resumeAnalysis;
     const parts = [];
-    if (a.name) parts.push(`Name: ${a.name}`);
-    if (a.role) parts.push(`Target Role: ${a.role}`);
+    if (a.name)             parts.push(`Name: ${a.name}`);
+    if (a.role)             parts.push(`Target Role: ${a.role}`);
     if (a.experience_years) parts.push(`Experience: ${a.experience_years} years`);
-    if (a.education) parts.push(`Education: ${a.education}`);
-    if (a.ats_score) parts.push(`ATS Score: ${a.ats_score}/100`);
-    if (a.strengths?.length) parts.push(`Strengths: ${a.strengths.join(', ')}`);
+    if (a.education)        parts.push(`Education: ${a.education}`);
+    if (a.ats_score)        parts.push(`ATS Score: ${a.ats_score}/100`);
+    if (a.strengths?.length)       parts.push(`Strengths: ${a.strengths.join(', ')}`);
     if (a.suggested_roles?.length) parts.push(`Suggested Roles: ${a.suggested_roles.join(', ')}`);
     if (parts.length) sections.push(`**Resume Analysis:** ${parts.join(' | ')}`);
   }
-
   if (ctx.savedJobs?.length > 0) {
     const jobs = ctx.savedJobs.slice(0, 8).map(j => `${j.title} at ${j.company}`).join('; ');
     sections.push(`**Saved Jobs (${ctx.savedJobs.length}):** ${jobs}`);
   }
-
   if (ctx.appliedJobs?.length > 0) {
     const apps = ctx.appliedJobs.slice(0, 8).map(j => `${j.title} at ${j.company} [${j.status}]`).join('; ');
     sections.push(`**Applied Jobs (${ctx.appliedJobs.length}):** ${apps}`);
   }
-
   if (sections.length > 0) {
     system += `\n\n---\n**USER PROFILE:**\n${sections.join('\n')}`;
   }
@@ -75,101 +90,123 @@ You have deep expertise in:
   return system;
 }
 
-// ─── TRY MULTIPLE MODELS ────────────────────────────────────────────────────
-async function tryCompletion(oai, params) {
-  for (const model of MODELS) {
-    try {
-      return await oai.chat.completions.create({ ...params, model });
-    } catch (e) {
-      if (e.status === 429 || e.status === 503) {
-        console.warn(`Model ${model} unavailable (${e.status}), trying next...`);
-        continue;
-      }
-      throw e; // re-throw non-quota errors
-    }
-  }
-  throw new Error('All models exhausted');
-}
-
-async function tryStream(oai, params) {
-  for (const model of MODELS) {
-    try {
-      return await oai.chat.completions.create({ ...params, model, stream: true });
-    } catch (e) {
-      if (e.status === 429 || e.status === 503) {
-        console.warn(`Stream model ${model} unavailable (${e.status}), trying next...`);
-        continue;
-      }
-      throw e;
-    }
-  }
-  throw new Error('All streaming models exhausted');
-}
-
-// ─── NON-STREAMING CHAT ─────────────────────────────────────────────────────
+// ─── NON-STREAMING CHAT ──────────────────────────────────────────────────────
 module.exports.chat = async (messages, userContext = {}) => {
-  const oai = getClient();
-  if (!oai) {
-    console.warn('No OpenAI client — using smart fallback');
-    return smartFallback(messages, userContext);
-  }
-  try {
-    const sysmsg = buildSystemMessage(userContext);
-    const res = await tryCompletion(oai, {
-      messages: [{ role: 'system', content: sysmsg }, ...messages],
-      max_tokens: 2000,
-      temperature: 0.7,
-    });
-    const text = res.choices[0]?.message?.content || '';
-    return { message: text, confidence_score: 0.95 };
-  } catch (e) {
-    console.error('OpenAI chat error:', e.message);
-    return smartFallback(messages, userContext);
-  }
-};
+  const systemPrompt = buildSystemMessage(userContext);
+  const lastUserMsg  = messages[messages.length - 1]?.content || '';
+  const history      = messages.slice(0, -1);
 
-// ─── STREAMING CHAT (SSE) ───────────────────────────────────────────────────
-module.exports.chatStream = async (messages, userContext, res) => {
-  const oai = getClient();
-  if (!oai) {
-    console.warn('No OpenAI client — streaming smart fallback');
-    return streamFallback(messages, userContext, res);
+  // 1. Try Gemini platform
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      const { text, model } = await geminiChat(systemPrompt, history, lastUserMsg);
+      return { message: text, model, confidence_score: 0.97 };
+    } catch (e) {
+      console.warn('[openaiService] Gemini platform failed, trying OpenAI:', e.message);
+    }
   }
 
-  try {
-    const sysmsg = buildSystemMessage(userContext);
-    const stream = await tryStream(oai, {
-      messages: [{ role: 'system', content: sysmsg }, ...messages],
-      max_tokens: 2000,
-      temperature: 0.7,
-    });
-
-    let fullText = '';
-    for await (const chunk of stream) {
-      const token = chunk.choices[0]?.delta?.content || '';
-      if (token) {
-        fullText += token;
-        res.write(`data: ${JSON.stringify({ type: 'token', token })}\n\n`);
+  // 2. Try OpenAI platform
+  const oai = getOpenAIClient();
+  if (oai) {
+    for (const model of OPENAI_MODELS) {
+      try {
+        const res = await oai.chat.completions.create({
+          model,
+          messages: [{ role: 'system', content: systemPrompt }, ...messages],
+          max_tokens: 3000,
+          temperature: 0.3,
+        });
+        return {
+          message: res.choices[0]?.message?.content || '',
+          model,
+          confidence_score: 0.95,
+        };
+      } catch (e) {
+        if (e.status === 429 || e.status === 503) {
+          console.warn(`[openaiService] OpenAI ${model} quota/unavailable`);
+          continue;
+        }
+        console.error('[openaiService] OpenAI error:', e.message);
+        break;
       }
     }
-
-    res.write(`data: ${JSON.stringify({ type: 'done', full: fullText })}\n\n`);
-    res.end();
-    return fullText;
-  } catch (e) {
-    console.error('OpenAI stream error:', e.message);
-    return streamFallback(messages, userContext, res);
   }
+
+  // 3. Smart offline fallback
+  console.warn('[openaiService] All AI providers failed — using offline fallback');
+  return smartFallback(messages, userContext);
 };
 
-// ─── SMART FALLBACK (no OpenAI) ─────────────────────────────────────────────
-// Rich, context-aware answers when OpenAI is unavailable
-function smartFallback(messages, ctx) {
-  const q = (messages[messages.length - 1]?.content || '').toLowerCase();
+// ─── STREAMING CHAT (SSE) ────────────────────────────────────────────────────
+module.exports.chatStream = async (messages, userContext, res) => {
+  const systemPrompt = buildSystemMessage(userContext);
+  const lastUserMsg  = messages[messages.length - 1]?.content || '';
+  const history      = messages.slice(0, -1);
+
+  // 1. Try Gemini platform streaming
+  if (process.env.GEMINI_API_KEY) {
+    try {
+      return await geminiChatStream(systemPrompt, history, lastUserMsg, res);
+    } catch (e) {
+      console.warn('[openaiService] Gemini stream failed, trying OpenAI:', e.message);
+    }
+  }
+
+  // 2. Try OpenAI streaming
+  const oai = getOpenAIClient();
+  if (oai) {
+    for (const model of OPENAI_MODELS) {
+      try {
+        const stream = await oai.chat.completions.create({
+          model,
+          messages: [{ role: 'system', content: systemPrompt }, ...messages],
+          max_tokens: 3000,
+          temperature: 0.3,
+          stream: true,
+        });
+        let fullText = '';
+        try {
+          for await (const chunk of stream) {
+            const token = chunk.choices[0]?.delta?.content || '';
+            if (token) {
+              fullText += token;
+              res.write(`data: ${JSON.stringify({ type: 'token', token })}\n\n`);
+            }
+          }
+        } catch (streamErr) {
+          if (fullText.length > 0) {
+            console.warn(`[openaiService] ${model} broke mid-stream:`, streamErr.message);
+            res.write(`data: ${JSON.stringify({ type: 'done', full: fullText })}\n\n`);
+            res.end();
+            return fullText;
+          }
+          throw streamErr;
+        }
+        res.write(`data: ${JSON.stringify({ type: 'done', full: fullText })}\n\n`);
+        res.end();
+        return fullText;
+      } catch (e) {
+        if (e.status === 429 || e.status === 503) {
+          console.warn(`[openaiService] OpenAI stream ${model} unavailable`);
+          continue;
+        }
+        console.error('[openaiService] OpenAI stream error:', e.message);
+        break;
+      }
+    }
+  }
+
+  // 3. Streaming offline fallback
+  return streamFallback(messages, userContext, res);
+};
+
+// ─── OFFLINE SMART FALLBACK ──────────────────────────────────────────────────
+function smartFallback(messages, ctx = {}) {
+  const q      = (messages[messages.length - 1]?.content || '').toLowerCase();
   const skills = ctx.resumeKeywords || [];
   const analysis = ctx.resumeAnalysis;
-  const role = analysis?.role || (skills.length ? `${skills[0]} developer` : 'software professional');
-  const exp = analysis?.experience_years || 0;
+  const role   = analysis?.role || (skills.length ? `${skills[0]} developer` : 'software professional');
 
   let message = '';
 
@@ -181,163 +218,110 @@ Based on current Indian market data (2025):
 **Entry Level (0-2 years)**
 - Bangalore / Hyderabad: ₹4L – ₹10L
 - Mumbai / Pune: ₹3.5L – ₹8L
-- Delhi NCR: ₹3L – ₹7L
 
 **Mid Level (2-5 years)**
 - Bangalore: ₹10L – ₹22L
 - Hyderabad: ₹9L – ₹20L
-- Mumbai / Pune: ₹8L – ₹18L
 
 **Senior Level (5-8 years)**
 - Top tech companies (MAANG-India): ₹25L – ₹60L
 - Mid-tier product companies: ₹18L – ₹35L
-- Service companies: ₹12L – ₹22L
 
-**Staff / Principal (8+ years)**
-- MAANG / top startups: ₹50L – ₹1.5Cr+
-- Product startups: ₹35L – ₹70L
-
-💡 **Negotiation tip:** Always counter-offer by 15-20% above the first offer. Get competing offers to strengthen your position.`;
+💡 **Tip:** Always counter-offer by 15-20% above the first offer.`;
   } else if (q.includes('resume') || q.includes('cv')) {
     const kw = skills.slice(0, 8).join(', ') || 'your core technical skills';
     message = `## Resume Improvement Guide
 
-Your current skills (${kw}) are a great foundation. Here's how to make your resume stand out:
+Your skills (${kw}) are a great foundation. Key improvements:
 
-**1. Header & Contact**
-- Include LinkedIn URL and GitHub profile
-- Add portfolio/personal website if applicable
+**1. Professional Summary** — 3-4 lines with role, years of experience, and top achievements.
 
-**2. Professional Summary (3-4 lines)**
-- State your role, years of experience, and top 3 achievements
-- Example: "Full Stack Developer with 3 years building scalable React/Node applications. Led migration that reduced load time by 45%."
+**2. STAR Format** — Every bullet: action verb + metric + impact.
+- Example: "Reduced API latency by 40% using Redis caching"
 
-**3. Experience Section (STAR format)**
-- Start every bullet with a **strong action verb** (Built, Led, Optimised, Reduced, Increased)
-- Add **numbers**: "Improved query performance by 60%", "Served 10,000+ daily users"
-- Aim for 4-6 bullets per role
+**3. ATS Optimisation** — Match keywords from job descriptions exactly. Avoid tables or columns.
 
-**4. Skills Section**
-- List: Languages → Frameworks → Databases → Cloud/DevOps → Tools
-- Match keywords from job descriptions (ATS matters!)
-
-**5. Projects**
-- Include at least 2-3 personal/open-source projects with GitHub links
-- State tech stack and impact
-
-**ATS Tips:** Use the exact keywords from job postings. Avoid tables, images, or columns — they break ATS parsing.`;
-  } else if (q.includes('interview') || q.includes('prepare') || q.includes('preparation')) {
+**4. Projects** — 2-3 projects with GitHub links, tech stack, and impact.`;
+  } else if (q.includes('interview') || q.includes('prepare')) {
     message = `## Interview Preparation Roadmap
 
-### 📝 Technical Rounds
+**Technical Rounds**
+- DSA: 2-3 LeetCode problems daily (Easy → Medium → Hard)
+- System Design: Study load balancers, caching, databases, message queues
 
-**Data Structures & Algorithms**
-- Practice 2-3 LeetCode problems daily (Easy → Medium → Hard)
-- Focus: Arrays, Strings, HashMaps, Trees, Graphs, DP
-- Use the UFCS method: Understand → Force examples → Code → Test
+**Behavioural (STAR Method)**
+- Prepare 5-6 stories: conflict resolution, failure+learning, leadership, achievement
 
-**System Design (for 3+ years exp)**
-- Study: Load balancers, Caching (Redis), Databases (SQL vs NoSQL), Message queues
-- Practice designing: URL shortener, Instagram, WhatsApp, Uber
-- Resources: "System Design Interview" by Alex Xu, Grokking the System Design Interview
-
-### 🧠 Behavioural Rounds (STAR Method)
-Prepare 5-6 stories covering:
-- **Conflict resolution** (disagreement with teammate/manager)
-- **Failure & learning** (project that didn't go as planned)
-- **Leadership** (taking initiative or leading a team)
-- **Achievement** (your proudest technical win)
-
-### 📅 Timeline
-- **Week 1-2:** DSA fundamentals + 20 LeetCode problems
-- **Week 3-4:** System design basics + 5 full designs
-- **Week 5-6:** Mock interviews + STAR story preparation
-- **Week 7-8:** Company-specific research + final polish`;
+**Timeline**
+- Week 1-2: DSA fundamentals + 20 LeetCode
+- Week 3-4: System design basics
+- Week 5-6: Mock interviews + STAR stories`;
   } else if (q.includes('skill') || q.includes('learn') || q.includes('roadmap')) {
-    const tech = skills.filter(s => ['react', 'node', 'python', 'java', 'javascript'].some(t => s.includes(t)));
-    message = `## Learning Roadmap for ${role}
+    message = `## Learning Roadmap
 
-**Based on your profile, here's what to learn next:**
+**High Priority (immediate job search impact)**
+- Docker & Kubernetes — required at 80% of top companies
+- System Design fundamentals
+- SQL + NoSQL (PostgreSQL + MongoDB/Redis)
 
-### 🔥 High Priority (immediate impact on job search)
-- **${tech.includes('react') ? 'Next.js / TypeScript' : 'Docker & Kubernetes'}** — required at 80% of top companies
-- **System Design fundamentals** — asked at every senior/mid-level interview
-- **SQL + NoSQL databases** (PostgreSQL + MongoDB/Redis)
+**Medium Priority (6-month horizon)**
+- AWS Cloud Platform
+- CI/CD — GitHub Actions
+- Testing — Jest / Cypress
 
-### 📈 Medium Priority (6-month horizon)
-- **Cloud Platform** — AWS (most in-demand) or GCP
-- **CI/CD pipelines** — GitHub Actions, Jenkins
-- **Testing** — Jest, Cypress, or pytest
+**Emerging (future-proof)**
+- AI/ML basics — Prompt engineering, LangChain
+- Infrastructure as Code — Terraform`;
+  } else if (q.includes('job') || q.includes('search') || q.includes('apply')) {
+    message = `## Job Search Strategy (2025)
 
-### 💡 Emerging Skills (future-proof your career)
-- **AI/ML basics** — Prompt engineering, LangChain, vector databases
-- **Infrastructure as Code** — Terraform
-- **Observability** — Prometheus, Grafana, distributed tracing
-
-### 📚 Best Free Resources
-- **freeCodeCamp** (web dev), **fast.ai** (ML), **Nand2Tetris** (CS fundamentals)
-- **The Primeagen** on YouTube (advanced engineering)
-- **roadmap.sh** — visual career roadmaps for any role`;
-  } else if (q.includes('job') || q.includes('search') || q.includes('apply') || q.includes('find')) {
-    message = `## Job Search Strategy (2025 Market)
-
-**1. Optimise Your Online Presence First**
-- Make your LinkedIn "Open to Work" (visible to recruiters only)
-- Pin your best project or GitHub to your profile
-- Get 3+ LinkedIn recommendations from ex-colleagues
+**1. Optimise Presence First**
+- LinkedIn "Open to Work" (recruiters only)
+- Pin best project/GitHub to profile
 
 **2. Application Approach**
-- Apply to 10-15 jobs per day (don't rely on "Easy Apply" alone)
-- **Direct apply** on company career pages increases response rate by 3x
-- Customise your resume for each role (takes 5 min — worth it)
+- 10-15 jobs/day; direct apply on company pages (3x higher response rate)
+- Customise resume per role (5 min — worth it)
 
-**3. The Hidden Job Market**
-- 60-70% of jobs are never publicly posted
-- Reach out to hiring managers / engineers on LinkedIn with a specific note
-- Attend tech meetups and hackathons (Bangalore, Pune, Hyderabad have active scenes)
+**3. Where to Search**
+- Startups: Wellfound, instahyre.com
+- MNCs: Company careers pages, Naukri
+- Remote: We Work Remotely, Turing.com
 
-**4. Where to Search**
-- **Startups:** LinkedIn, AngelList (Wellfound), instahyre.com
-- **MNCs:** Company careers pages, Naukri, LinkedIn
-- **Remote (global):** remote.co, We Work Remotely, Turing.com
-- **Freelance:** Toptal, Upwork, Contra
-
-**5. Timeline Reality**
-- Average job search takes 2-4 months in India in current market
-- Apply consistently, follow up after 1 week, and track everything in a spreadsheet`;
+Average search time: 2-4 months in current Indian market.`;
   } else {
-    message = `I'm SmartJob AI — your personal career assistant. I can help you with:
+    message = `I'm SmartJob AI — your personal career assistant. I can help with:
 
 - 📄 **Resume review & ATS optimisation**
 - 💰 **Salary negotiation & market rates** (India-focused)
 - 🎯 **Interview preparation** (technical + behavioural)
 - 🗺️ **Learning roadmaps & skill gaps**
 - 🔍 **Job search strategy**
-- 💡 **Career planning & role transitions**
+- 💡 **Any coding, tech, or general question**
 
-What would you like help with today? You can also ask me **any general coding or tech question** — I'm here to help!`;
+What would you like help with today?
+
+> ⚠️ *Note: The AI service is currently running in offline mode. Add your API key in Settings for full AI responses.*`;
   }
 
-  return { message, confidence_score: 0.7 };
+  return { message, model: 'offline-fallback', confidence_score: 0.7 };
 }
 
 async function streamFallback(messages, ctx, res) {
   const { message } = smartFallback(messages, ctx);
-  // Simulate streaming word by word
   const words = message.split(' ');
   let accumulated = '';
   for (const word of words) {
     const token = (accumulated ? ' ' : '') + word;
     accumulated += token;
     res.write(`data: ${JSON.stringify({ type: 'token', token })}\n\n`);
-    await new Promise(r => setTimeout(r, 18)); // 18ms per word ≈ natural reading speed
+    await new Promise(r => setTimeout(r, 15));
   }
   res.write(`data: ${JSON.stringify({ type: 'done', full: accumulated })}\n\n`);
   res.end();
   return accumulated;
 }
 
-// Export helpers so assistant route can use them for custom-key dispatch
+// Export helpers for existing callers
 module.exports.buildSystemMessage = buildSystemMessage;
 module.exports.smartFallback = smartFallback;
-

@@ -55,6 +55,8 @@ export const getAnalytics = () => api.get('/dashboard/analytics');
 // AI Assistant
 export const getAssistantHistory = () => api.get('/assistant/history');
 export const sendMessage = message => api.post('/assistant/message', { message });
+export const sendChatMessage = (message, conversationHistory = []) =>
+  api.post('/assistant/chat', { message, conversationHistory });
 export const clearAssistantHistory = () => api.delete('/assistant/history');
 
 // Settings
@@ -69,5 +71,15 @@ export const saveAIKeys        = data         => api.post('/ai-keys/save', data)
 export const deleteOpenAIKey   = ()           => api.delete('/ai-keys/openai');
 export const deleteGeminiKey   = ()           => api.delete('/ai-keys/gemini');
 
-export default api;
+// ── Progress Tracker ───────────────────────────────────────────────────────
+export const getProgressProfile      = ()     => api.get('/progress/profile');
+export const saveProgressProfile     = data   => api.put('/progress/profile', data);
+export const analyzeProgress         = ()     => api.get('/progress/analyze');
+export const getProgressHistory      = ()     => api.get('/progress/history');
+export const updateProgressCerts     = data   => api.put('/progress/certifications', data);
 
+// ── ATS Resume Checker ──────────────────────────────────────────────────────
+export const analyzeATS    = formData => api.post('/ats/analyze', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
+export const getATSHistory = ()       => api.get('/ats/history');
+
+export default api;
